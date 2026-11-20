@@ -5,91 +5,57 @@ SIGMA_x = np.array([[0, 1], [1, 0]])
 SIGMA_y = np.array([[0, -1j], [1j, 0]])
 SIGMA_z = np.array([[1, 0], [0, -1]])
 
+states = {
+    '+z' : np.array([1, 0], dtype=complex),
+    '-z' : np.array([0, 1], dtype=complex),
+    '+x' : np.array([1/np.sqrt(2), 1/np.sqrt(2)], dtype=complex),
+    '-x' : np.array([1/np.sqrt(2), -1/np.sqrt(2)], dtype=complex),
+    '+y' : np.array([1/np.sqrt(2), 1j/np.sqrt(2)], dtype=complex),
+    '-y' : np.array([1/np.sqrt(2), -1j/np.sqrt(2)], dtype=complex)
+}
 
-# True = spin up, False = spin down
-
-choice = np.random.choice([True, False])
-direction = np.random.choice(['x','y','z'])
+beliefs = {name: 1/len(states) for name in states}
 
 
-# Build the States
-def build_x_state(choice, direction):
+def inner_product(state1, state2):
+    state1 = np.asarray(state1, dtype=complex)
+    state2 = np.asarray(state2, dtype=complex)
+    if state1.shape == state2.shape:
+        return np.vdot(state1, state2)
+    else:
+        raise ValueError("States are of different dimension.")
+
+def measure(state, direction):
     if direction == 'x':
-        if choice == True:
-            state = np.array([1, 0], dtype=complex)
-        else:
-            state = np.array([0, 1], dtype=complex)
+        pup = np.abs(inner_product(states['+x'], state))**2
+        pdown = np.abs(inner_product(states['-x'], state))**2
     elif direction == 'y':
-        if choice == True:
-            state = np.array([0.5 + 0.5j, 0.5 - 0.5j], dtype=complex)
-        else:
-            state = np.array([0.5 - 0.5j, 0.5 + 0.5j], dtype=complex)
+        pup = np.abs(inner_product(states['+y'], state))**2
+        pdown = np.abs(inner_product(states['-y'], state))**2
     elif direction == 'z':
-        if choice == True:
-            state = np.array([1/np.sqrt(2), 1/np.sqrt(2)], dtype=complex)
-        else:
-            state = np.array([1/np.sqrt(2), -1/np.sqrt(2)], dtype=complex)
+        pup = np.abs(inner_product(states['+z'], state))**2
+        pdown = np.abs(inner_product(states['-z'], state))**2
+    final = {'+': pup, '-' : pdown}
+    return final
 
-    return state
+def update_beliefs(beliefs, direction, outcome):
+    numerators = {}
 
-def build_y_state(choice, direction):
-    if direction == 'x':
-        if choice == True:
-            state = np.array([(1-1j)/2, (1+1j)/2], dtype=complex)
-        else:
-            state = np.array([(1+1j)/2, (1-1j)/2], dtype=complex)
-    elif direction == 'y':
-        if choice == True:
-            state = np.array([1, 0], dtype=complex)
-        else:
-            state = np.array([0, 1], dtype=complex)
-    elif direction == 'z':
-        if choice == True:
-            state = np.array([1/np.sqrt(2), 1/np.sqrt(2)], dtype=complex)
-        else:
-            state = np.array([1j/np.sqrt(2), -1j/np.sqrt(2)], dtype=complex)
+    for name, prior in beliefs.items():
+        likelihood = measure(states[name], direction)[outcome]
+        numerators[name] = likelihood * prior
 
-    return state
+    denominator = sum(numerators.values())
 
-def build_z_state(choice, direction):
-    if direction == 'x':
-        if choice == True:
-            state = np.array([1/np.sqrt(2), 1/np.sqrt(2)], dtype=complex)
-        else:
-            state = np.array([1/np.sqrt(2), -1/np.sqrt(2)], dtype=complex)
-    elif direction == 'y':
-        if choice == True:
-            state = np.array([1/np.sqrt(2), 1j/np.sqrt(2)], dtype=complex)
-        else:
-            state = np.array([1/np.sqrt(2), -1j/np.sqrt(2)], dtype=complex)
-    elif direction == 'z':
-        if choice == True:
-            state = np.array([1, 0], dtype=complex)
-        else:
-            state = np.array([0, 1], dtype=complex)
+    if denominator == 0:
+        raise ValueError("Measurement outcome has zero probability.")
 
-    return state
+    updated = {}
 
-# State Vector
-def states(choice, direction):
-    state_x = build_x_state(choice, direction)
-    state_y = build_y_state(choice, direction)
-    state_z = build_z_state(choice, direction)
-    return np.array([state_x, state_y, state_z], dtype=complex)
+    for name, numerator in numerators.items():
+        updated[name] = numerator / denominator
 
-# Measurement Probability
-def measurement_probability(choice, direction, measure_direction):
-    state_vectors = states(choice, direction)
-    axes = {'x': 0, 'y': 1, 'z': 2}
-    state = state_vectors[axes[measure_direction]]
+    return updated
 
-    return np.abs(state)**2
-
-
-# Perform a Measurement
-def measure(choice, direction, measure_direction):
-    probabilities = measurement_probability(choice, direction, measure_direction)
-    outcome = np.random.choice([1, -1], p=probabilities)
-
-    return outcome
+beliefs = {name: 1/len(states) for name in states}
 
