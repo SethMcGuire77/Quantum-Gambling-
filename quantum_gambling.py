@@ -1,42 +1,40 @@
 import numpy as np
+import pandas as pd
+from pathlib import Path
 
-# Constants
-SIGMA_x = np.array([[0, 1], [1, 0]])
-SIGMA_y = np.array([[0, -1j], [1j, 0]])
-SIGMA_z = np.array([[1, 0], [0, -1]])
+def read_states(filename):
+    df = pd.read_csv(filename, comment='#', header=None)
 
-states = {
-    '+z' : np.array([1, 0], dtype=complex),
-    '-z' : np.array([0, 1], dtype=complex),
-    '+x' : np.array([1/np.sqrt(2), 1/np.sqrt(2)], dtype=complex),
-    '-x' : np.array([1/np.sqrt(2), -1/np.sqrt(2)], dtype=complex),
-    '+y' : np.array([1/np.sqrt(2), 1j/np.sqrt(2)], dtype=complex),
-    '-y' : np.array([1/np.sqrt(2), -1j/np.sqrt(2)], dtype=complex)
+    states = {
+        i: row.to_numpy(dtype=float)
+        for i, row in df.iterrows()
+    }
+
+    return states
+
+states = read_states(Path(__file__).resolve().parent / 'game1.csv')
+N = len(states)
+
+beliefs = {name: 1/N for name in states}
+
+AXES = {
+    'x': np.array([1, 0, 0]),
+    'y': np.array([0, 1, 0]),
+    'z': np.array([0, 0, 1])
 }
 
-beliefs = {name: 1/len(states) for name in states}
-
-
-def inner_product(state1, state2):
-    state1 = np.asarray(state1, dtype=complex)
-    state2 = np.asarray(state2, dtype=complex)
-    if state1.shape == state2.shape:
-        return np.vdot(state1, state2)
-    else:
-        raise ValueError("States are of different dimension.")
+DSIZE = 20
 
 def measure(state, direction):
-    if direction == 'x':
-        pup = np.abs(inner_product(states['+x'], state))**2
-        pdown = np.abs(inner_product(states['-x'], state))**2
-    elif direction == 'y':
-        pup = np.abs(inner_product(states['+y'], state))**2
-        pdown = np.abs(inner_product(states['-y'], state))**2
-    elif direction == 'z':
-        pup = np.abs(inner_product(states['+z'], state))**2
-        pdown = np.abs(inner_product(states['-z'], state))**2
-    final = {'+': pup, '-' : pdown}
-    return final
+    if direction not in AXES:
+        raise ValueError("Invalid measurement direction.")
+
+    pup = 0.5 * (1 + np.dot(state, AXES[direction]))
+    pup = np.round(pup * DSIZE) / DSIZE
+
+    pdown = 1 - pup
+
+    return {'+': pup, '-': pdown}
 
 def update_beliefs(beliefs, direction, outcome):
     numerators = {}
@@ -57,5 +55,20 @@ def update_beliefs(beliefs, direction, outcome):
 
     return updated
 
-beliefs = {name: 1/len(states) for name in states}
+
+
+while True:
+    direction = input("Measurement axis (x, y, z) or q: ")
+
+    if direction == 'q':
+        break
+
+    outcome = input("Measurement outcome (+ or -): ")
+
+    beliefs = update_beliefs(beliefs, direction, outcome)
+
+    for name, probability in beliefs.items():
+        print(f"State {name}: {probability:.4f}")
+
+    print(f"Most likely state: {max(beliefs, key=beliefs.get)}")
 
