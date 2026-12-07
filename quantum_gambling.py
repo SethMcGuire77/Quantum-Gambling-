@@ -2,10 +2,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 
-
-# ============================================================
 # Configuration and Constants
-# ============================================================
 
 AXES = {
     'x': np.array([1, 0, 0]),
@@ -18,19 +15,36 @@ OUTCOMES = ('+', '-')
 DSIZE = 20
 MEASUREMENT_COST = 1
 INCORRECT_GUESS_COST = 5
+MAX_MEASUREMENTS = 20
+LOOKAHEAD_DEPTH = 3
 
 
-# ============================================================
 # State Initialization
-# ============================================================
 
 def read_states(filename):
-    df = pd.read_csv(filename, comment='#', header=None)
+    df = pd.read_csv(
+        filename,
+        comment='#',
+        header=None,
+        sep=r'[,\s]+',
+        engine='python'
+    )
 
-    return {
-        i: row.to_numpy(dtype=float)
-        for i, row in df.iterrows()
-    }
+    vectors = df.to_numpy(dtype=float)
+
+    if len(vectors) == 0:
+        raise ValueError("No states provided.")
+
+    if vectors.shape[1] != 3:
+        raise ValueError("Each state must have three components.")
+
+    if not np.all(np.isfinite(vectors)):
+        raise ValueError("Invalid state components.")
+
+    if np.any(np.linalg.norm(vectors, axis=1) > 1 + 1e-8):
+        raise ValueError("Invalid Bloch vectors.")
+
+    return dict(enumerate(vectors))
 
 
 states = read_states(Path(__file__).resolve().parent / 'game1.csv')
@@ -41,9 +55,7 @@ def initialize_beliefs():
     return {name: 1 / N for name in states}
 
 
-# ============================================================
 # Quantum Mechanics
-# ============================================================
 
 def measure(state, direction):
     """Calculate measurement probabilities using the Born rule."""
@@ -56,10 +68,16 @@ def measure(state, direction):
 
     return {'+': pup, '-': 1 - pup}
 
+PROBABILITIES = {
+    name: {
+        direction: measure(state, direction)
+        for direction in AXES
+    }
+    for name, state in states.items()
+}
 
-# ============================================================
+
 # Bayesian Inference
-# ============================================================
 
 def normalize(beliefs):
     """Normalize a probability distribution."""
@@ -79,7 +97,7 @@ def outcome_probability(beliefs, direction, outcome):
     """Calculate the marginal probability of a measurement outcome."""
 
     return sum(
-        prior * measure(states[name], direction)[outcome]
+        prior * PROBABILITIES[name][direction][outcome]
         for name, prior in beliefs.items()
     )
 
@@ -88,7 +106,7 @@ def update_beliefs(beliefs, direction, outcome):
     """Update the probability distribution using Bayes' theorem."""
 
     posterior = {
-        name: prior * measure(states[name], direction)[outcome]
+        name: prior * PROBABILITIES[name][direction][outcome]
         for name, prior in beliefs.items()
     }
 
@@ -110,9 +128,7 @@ def best_guess(beliefs):
     return max(beliefs, key=beliefs.get)
 
 
-# ============================================================
 # Information Theory
-# ============================================================
 
 def entropy(beliefs):
     """Calculate Shannon entropy in bits."""
@@ -154,9 +170,7 @@ def best_measurement(beliefs):
     )
 
 
-# ============================================================
 # Bayesian Decision Theory
-# ============================================================
 
 def total_guess_cost(beliefs):
     """Expected cost of guessing in descending probability order."""
@@ -168,45 +182,76 @@ def total_guess_cost(beliefs):
     )
 
 
-def measurement_cost(beliefs, direction):
-    """Expected cost of measuring once and then guessing."""
+def expected_future_cost(beliefs, depth):
+    """Minimum expected cost within the lookahead horizon."""
+
+    guess_cost = total_guess_cost(beliefs)
+
+    if depth <= 0 or guess_cost <= MEASUREMENT_COST:
+        return guess_cost
+
+    return min(
+        guess_cost,
+        min(
+            measurement_cost(beliefs, direction, depth)
+            for direction in AXES
+        )
+    )
+
+
+def measurement_cost(beliefs, direction, depth):
+    """Expected cost of measuring and continuing optimally."""
 
     cost = MEASUREMENT_COST
 
     for outcome in OUTCOMES:
-        probability = outcome_probability(beliefs, direction, outcome)
+
+        probability = outcome_probability(
+            beliefs, direction, outcome
+        )
 
         if probability > 0:
-            posterior = update_beliefs(beliefs, direction, outcome)
-            cost += probability * total_guess_cost(posterior)
+
+            posterior = update_beliefs(
+                beliefs, direction, outcome
+            )
+
+            cost += probability * expected_future_cost(
+                posterior, depth - 1
+            )
 
     return cost
 
 
-def action_costs(beliefs):
-    """Calculate the expected cost of every possible action."""
+def action_costs(beliefs, measurements=0):
+    """Evaluate available actions."""
+
+    remaining = MAX_MEASUREMENTS - measurements
+    depth = min(LOOKAHEAD_DEPTH, remaining)
 
     costs = {'guess': total_guess_cost(beliefs)}
 
-    costs.update({
-        direction: measurement_cost(beliefs, direction)
-        for direction in AXES
-    })
+    if depth > 0:
+
+        costs.update({
+            direction: measurement_cost(
+                beliefs, direction, depth
+            )
+            for direction in AXES
+        })
 
     return costs
 
 
-def best_action(beliefs):
-    """Select the action minimizing expected cost."""
+def best_action(beliefs, measurements=0):
+    """Select the action minimizing expected future cost."""
 
-    costs = action_costs(beliefs)
+    costs = action_costs(beliefs, measurements)
 
     return min(costs, key=costs.get)
 
 
-# ============================================================
 # Display
-# ============================================================
 
 def display_status(beliefs, measurements, incorrect_guesses):
 
@@ -222,7 +267,7 @@ def display_status(beliefs, measurements, incorrect_guesses):
         for direction in AXES
     }
 
-    costs = action_costs(beliefs)
+    costs = action_costs(beliefs, measurements)
 
     print("\n" + "=" * 50)
 
@@ -260,9 +305,7 @@ def display_status(beliefs, measurements, incorrect_guesses):
     print("=" * 50)
 
 
-# ============================================================
 # Interactive Game
-# ============================================================
 
 def main():
 
@@ -270,92 +313,109 @@ def main():
 
     measurements = 0
     incorrect_guesses = 0
+    identified = False
 
-    while True:
+    while measurements < MAX_MEASUREMENTS:
 
-        display_status(beliefs, measurements, incorrect_guesses)
+        display_status(
+            beliefs,
+            measurements,
+            incorrect_guesses
+        )
 
-        action = input("\nAction (x, y, z, g, q): ").strip().lower()
-
-        # Quit
-        if action == 'q':
-            break
+        action = best_action(beliefs, measurements)
 
         # Measurement
-        elif action in AXES:
+        if action in AXES:
 
-            outcome = input("Measurement outcome (+/-): ").strip()
+            print(f"\nMeasure along {action.upper()}.")
 
-            if outcome not in OUTCOMES:
-                print("Invalid measurement outcome.")
-                continue
+            while True:
 
-            if outcome_probability(beliefs, action, outcome) <= 0:
-                print("Impossible measurement outcome.")
-                continue
+                outcome = input(
+                    "Measurement outcome (+/-) or q: "
+                ).strip().lower()
 
-            beliefs = update_beliefs(beliefs, action, outcome)
-            measurements += 1
+                if outcome == 'q':
+                    return
 
-        # Guess
-        elif action == 'g':
+                if outcome not in OUTCOMES:
+                    print("Invalid outcome.")
+                    continue
 
-            guess = best_guess(beliefs)
-
-            entry = input(
-                f"Guess state [{guess}]: "
-            ).strip()
-
-            try:
-                guessed_state = int(entry) if entry else guess
-            except ValueError:
-                print("Invalid state.")
-                continue
-
-            if guessed_state not in beliefs:
-                print("Invalid state.")
-                continue
-
-            if beliefs[guessed_state] <= 0:
-                print("This state has already been eliminated.")
-                continue
-
-            result = input("Correct guess? (y/n): ").strip().lower()
-
-            if result == 'y':
-
-                score = (
-                    MEASUREMENT_COST * measurements
-                    + INCORRECT_GUESS_COST * incorrect_guesses
-                )
-
-                print("\nCorrect guess!")
-                print(f"Hidden state:      {guessed_state}")
-                print(f"Measurements:      {measurements}")
-                print(f"Incorrect guesses: {incorrect_guesses}")
-                print(f"Final score:       {score}")
+                if outcome_probability(
+                    beliefs, action, outcome
+                ) <= 0:
+                    print("Impossible outcome.")
+                    continue
 
                 break
 
-            elif result == 'n':
+            beliefs = update_beliefs(
+                beliefs, action, outcome
+            )
 
-                if all(
-                    p == 0 for name, p in beliefs.items()
-                    if name != guessed_state
-                ):
-                    print("Inconsistent result: no possible states remain.")
+            measurements += 1
+
+        # Guess
+        elif action == 'guess':
+
+            guessed_state = best_guess(beliefs)
+
+            print(f"\nGuess: State {guessed_state}")
+            print(f"Confidence: {beliefs[guessed_state]:.2%}")
+
+            while True:
+
+                result = input(
+                    "Correct guess? (y/n) or q: "
+                ).strip().lower()
+
+                if result == 'q':
+                    return
+
+                if result not in ('y', 'n'):
+                    print("Invalid response.")
                     continue
 
-                beliefs = eliminate_state(beliefs, guessed_state)
-                incorrect_guesses += 1
+                if result == 'n' and all(
+                    p == 0
+                    for name, p in beliefs.items()
+                    if name != guessed_state
+                ):
+                    print("Inconsistent result.")
+                    continue
 
-            else:
-                print("Invalid response.")
+                break
 
-        else:
-            print("Invalid action.")
+            if result == 'y':
+                identified = True
+                break
+
+            beliefs = eliminate_state(
+                beliefs, guessed_state
+            )
+
+            incorrect_guesses += 1
+
+    score = (
+        MEASUREMENT_COST * measurements
+        + INCORRECT_GUESS_COST * incorrect_guesses
+    )
+
+    print("\n" + "=" * 50)
+    print("GAME COMPLETE")
+    print("=" * 50)
+
+    if identified:
+        print(f"Correct state:     {guessed_state}")
+    else:
+        print("Measurement limit reached.")
+
+    print(f"Measurements:      {measurements}")
+    print(f"Incorrect guesses: {incorrect_guesses}")
+    print(f"Final score:       {score}")
 
 
 if __name__ == '__main__':
     main()
-
